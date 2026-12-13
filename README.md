@@ -38,9 +38,11 @@ Vivid pose sur chaque écran une fenêtre transparente qui laisse passer les cli
 
 La fenêtre est placée juste sous le niveau des menus déroulants. Elle couvre donc les apps, le Dock et la barre des menus, mais pas les menus ouverts.
 
+Elle est aussi rangée dans un bureau (space) privé, créé avec les API SkyLight (`SLSSpaceCreate`, `SLSSpaceSetAbsoluteLevel`, `SLSAddWindowsToSpaces`). Ce bureau reste au-dessus des autres, et Mission Control comme les changements de bureau ne l'animent pas. Sans ça, l'effet clignote pendant les transitions.
+
 ## Limites
 
-- Vivid repose sur des API privées de Core Animation (`CABackdropLayer`, `CAFilter`). Une mise à jour de macOS peut casser l'app.
+- Vivid repose sur des API privées de Core Animation (`CABackdropLayer`, `CAFilter`) et de SkyLight. Une mise à jour de macOS peut casser l'app.
 - Les menus déroulants ne sont pas saturés.
 - Les captures d'écran ne montrent pas l'effet.
 - L'app est signée ad hoc (signature locale) et n'est pas notarisée. Elle est faite pour être compilée sur ta propre machine.

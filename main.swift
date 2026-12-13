@@ -27,6 +27,43 @@ func makeColorMatrixFilter(_ s: Float) -> NSObject? {
     return f
 }
 
+// MARK: - Bureau (space) privé au-dessus des autres, ignoré par Mission Control et les swipes
+
+enum PrivateSpace {
+    typealias MainConn = @convention(c) () -> Int32
+    typealias SpaceCreate = @convention(c) (Int32, Int32, CFDictionary?) -> UInt64
+    typealias SetLevel = @convention(c) (Int32, UInt64, Int32) -> Void
+    typealias ShowSpaces = @convention(c) (Int32, CFArray) -> Void
+    typealias AddWindows = @convention(c) (Int32, CFArray, CFArray) -> Void
+
+    static let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
+    static func sym<T>(_ name: String, _: T.Type) -> T? {
+        guard let h = handle, let p = dlsym(h, name) else { return nil }
+        return unsafeBitCast(p, to: T.self)
+    }
+
+    static let space: UInt64? = {
+        guard let conn = sym("SLSMainConnectionID", MainConn.self),
+              let create = sym("SLSSpaceCreate", SpaceCreate.self),
+              let setLevel = sym("SLSSpaceSetAbsoluteLevel", SetLevel.self),
+              let show = sym("SLSShowSpaces", ShowSpaces.self) else { return nil }
+        let cid = conn()
+        let sid = create(cid, 1, nil)
+        guard sid != 0 else { return nil }
+        setLevel(cid, sid, 100)
+        show(cid, [NSNumber(value: sid)] as CFArray)
+        return sid
+    }()
+
+    static func add(_ window: NSWindow) {
+        guard let sid = space,
+              let conn = sym("SLSMainConnectionID", MainConn.self),
+              let addWindows = sym("SLSAddWindowsToSpaces", AddWindows.self) else { return }
+        addWindows(conn(), [NSNumber(value: window.windowNumber)] as CFArray,
+                   [NSNumber(value: sid)] as CFArray)
+    }
+}
+
 final class OverlayWindow: NSWindow {
     let backdrop: CALayer
 
@@ -154,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windows.forEach { $0.orderOut(nil) }
         windows = NSScreen.screens.map { OverlayWindow(screen: $0) }
         refresh()
-        windows.forEach { $0.orderFrontRegardless() }
+        windows.forEach { $0.orderFrontRegardless(); PrivateSpace.add($0) }
     }
 
     func refresh() {
