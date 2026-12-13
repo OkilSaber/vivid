@@ -1,0 +1,54 @@
+# Vivid
+
+Petite app de barre des menus macOS qui rend les couleurs de l'écran plus vives, en augmentant la saturation.
+
+Au démarrage d'un Mac chiffré avec FileVault, l'écran de connexion n'applique pas de gestion des couleurs. Les couleurs partent « brutes » vers la dalle P3 et paraissent plus saturées qu'une fois la session ouverte. Vivid permet de retrouver ce rendu dans macOS.
+
+## Fonctionnalités
+
+- Icône en forme de goutte dans la barre des menus
+- Curseur de saturation de 100 % à 180 %
+- Préréglages : Léger (115 %), Vif (135 %), Très vif (150 %)
+- Activation et désactivation en un clic
+- Option « Ouvrir à la connexion »
+- Prise en charge de plusieurs écrans, et rétablissement de l'effet après la veille ou un changement d'écran
+- Réglages conservés entre deux lancements
+
+## Installation
+
+Il faut les outils en ligne de commande Xcode (`xcode-select --install`).
+
+```bash
+git clone git@github.com:OkilSaber/vivid.git
+```
+
+```bash
+cd vivid && ./build.sh
+```
+
+```bash
+cp -R build/Vivid.app /Applications/ && open /Applications/Vivid.app
+```
+
+Pour que Vivid se lance au démarrage, choisis « Ouvrir à la connexion » dans son menu.
+
+## Fonctionnement
+
+Vivid pose sur chaque écran une fenêtre transparente qui laisse passer les clics. Cette fenêtre contient un `CABackdropLayer` auquel est appliqué un `CAFilter` de type `colorMatrix`. La matrice de saturation utilise les poids de luminance Rec.709. Le WindowServer applique ce filtre à tout ce qui se trouve sous la fenêtre.
+
+La fenêtre est placée juste sous le niveau des menus déroulants. Elle couvre donc les apps, le Dock et la barre des menus, mais pas les menus ouverts.
+
+## Limites
+
+- Vivid repose sur des API privées de Core Animation (`CABackdropLayer`, `CAFilter`). Une mise à jour de macOS peut casser l'app.
+- Les menus déroulants ne sont pas saturés.
+- Les captures d'écran ne montrent pas l'effet.
+- L'app est signée ad hoc (signature locale) et n'est pas notarisée. Elle est faite pour être compilée sur ta propre machine.
+
+## Désinstallation
+
+Quitte Vivid depuis son menu, puis :
+
+```bash
+rm -rf /Applications/Vivid.app && defaults delete local.vivid.menubar
+```
