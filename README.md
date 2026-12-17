@@ -7,11 +7,13 @@ Au démarrage d'un Mac chiffré avec FileVault, l'écran de connexion n'applique
 ## Fonctionnalités
 
 - Icône en forme de goutte dans la barre des menus
-- Curseur de saturation de 100 % à 180 %
-- Préréglages : Léger (115 %), Vif (135 %), Très vif (150 %)
-- Activation et désactivation en un clic
+- Réglages séparés pour chaque écran connecté, retenus d'une fois sur l'autre même après débranchement :
+  - activation ou non sur cet écran ;
+  - curseur de saturation de 100 % à 180 % ;
+  - préréglages : Normal (100 %), Léger (115 %), Vif (135 %), Très vif (150 %).
+- Interrupteur général « Couleurs vives » pour tout couper d'un clic
 - Option « Ouvrir à la connexion »
-- Prise en charge de plusieurs écrans, et rétablissement de l'effet après la veille ou un changement d'écran
+- Rétablissement de l'effet après la veille ou un branchement d'écran
 - Réglages conservés entre deux lancements
 
 ## Installation

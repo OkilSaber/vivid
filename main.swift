@@ -106,128 +106,249 @@ final class OverlayWindow: NSWindow {
     override var canBecomeMain: Bool { false }
 }
 
+// MARK: - Réglages par écran
+
+extension NSScreen {
+    var displayID: CGDirectDisplayID {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    /// Identifiant stable de l'écran (survit aux débranchements et redémarrages).
+    var vividID: String {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue(),
+              let str = CFUUIDCreateString(nil, uuid) as String? else { return "display-\(displayID)" }
+        return str
+    }
+}
+
+struct ScreenSettings {
+    var enabled: Bool
+    var saturation: Float
+}
+
+final class SettingsStore {
+    let defaults = UserDefaults.standard
+
+    var masterEnabled: Bool {
+        get { defaults.object(forKey: "enabled") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "enabled") }
+    }
+
+    /// Valeur pour un écran jamais vu : l'ancien réglage global, sinon 135 %.
+    private var fallbackSaturation: Float {
+        defaults.object(forKey: "saturation") as? Float ?? 1.35
+    }
+
+    private var all: [String: [String: Any]] {
+        get { defaults.dictionary(forKey: "screens") as? [String: [String: Any]] ?? [:] }
+        set { defaults.set(newValue, forKey: "screens") }
+    }
+
+    func settings(for id: String) -> ScreenSettings {
+        let d = all[id] ?? [:]
+        return ScreenSettings(enabled: d["enabled"] as? Bool ?? true,
+                              saturation: (d["saturation"] as? NSNumber)?.floatValue ?? fallbackSaturation)
+    }
+
+    func set(_ s: ScreenSettings, for id: String) {
+        var a = all
+        a[id] = ["enabled": s.enabled, "saturation": s.saturation]
+        all = a
+    }
+}
+
 // MARK: - App
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let defaults = UserDefaults.standard
+    let store = SettingsStore()
     var statusItem: NSStatusItem!
-    var windows: [OverlayWindow] = []
-    var slider: NSSlider!
-    var valueLabel: NSTextField!
-    var toggleItem: NSMenuItem!
-    var loginItem: NSMenuItem!
+    var windows: [String: OverlayWindow] = [:]
+    var valueLabels: [String: NSTextField] = [:]
+    var sliders: [String: NSSlider] = [:]
+    var screenChecks: [String: NSButton] = [:]
+    var masterSwitch: NSSwitch!
+    var loginCheck: NSButton!
 
-    var enabled: Bool {
-        get { defaults.object(forKey: "enabled") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "enabled"); refresh() }
-    }
-    var saturation: Float {
-        get { defaults.object(forKey: "saturation") as? Float ?? 1.35 }
-        set { defaults.set(newValue, forKey: "saturation"); refresh() }
-    }
+    let menuWidth: CGFloat = 270
+    let presetValues: [Double] = [1.0, 1.15, 1.35, 1.5]
 
     func applicationDidFinishLaunching(_ n: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        buildMenu()
-        rebuildWindows()
-        NotificationCenter.default.addObserver(self, selector: #selector(rebuildWindows),
+        screensChanged()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(rebuildWindows),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screensChanged),
             name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    @objc func screensChanged() {
+        windows.values.forEach { $0.orderOut(nil) }
+        windows = [:]
+        for screen in NSScreen.screens {
+            windows[screen.vividID] = OverlayWindow(screen: screen)
+        }
+        buildMenu()
+        refresh()
+        windows.values.forEach { $0.orderFrontRegardless(); PrivateSpace.add($0) }
+    }
+
+    // MARK: Menu
+    // Tous les réglages sont des contrôles intégrés (vues) : contrairement aux entrées
+    // de menu classiques, cliquer dessus ne ferme pas le menu.
+
+    func viewItem(height: CGFloat, _ build: (NSView) -> Void) -> NSMenuItem {
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: menuWidth, height: height))
+        build(v)
+        let item = NSMenuItem()
+        item.view = v
+        return item
+    }
+
+    func label(_ text: String, size: CGFloat = 13) -> NSTextField {
+        let l = NSTextField(labelWithString: text)
+        l.font = .menuFont(ofSize: size)
+        return l
     }
 
     func buildMenu() {
         let menu = NSMenu()
+        valueLabels = [:]
+        sliders = [:]
+        screenChecks = [:]
 
-        toggleItem = NSMenuItem(title: "Couleurs vives", action: #selector(toggle), keyEquivalent: "")
-        toggleItem.target = self
-        menu.addItem(toggleItem)
-        menu.addItem(.separator())
+        menu.addItem(viewItem(height: 32) { v in
+            let l = label("Couleurs vives")
+            l.font = .boldSystemFont(ofSize: 13)
+            l.frame = NSRect(x: 20, y: 7, width: 160, height: 18)
+            let sw = NSSwitch()
+            sw.controlSize = .small
+            sw.target = self
+            sw.action = #selector(toggleMaster(_:))
+            sw.sizeToFit()
+            sw.frame.origin = NSPoint(x: menuWidth - 20 - sw.frame.width, y: 6)
+            v.addSubview(l)
+            v.addSubview(sw)
+            masterSwitch = sw
+        })
 
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 48))
-        let title = NSTextField(labelWithString: "Saturation")
-        title.font = .menuFont(ofSize: 13)
-        title.frame = NSRect(x: 20, y: 26, width: 120, height: 18)
-        valueLabel = NSTextField(labelWithString: "")
-        valueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        valueLabel.textColor = .secondaryLabelColor
-        valueLabel.alignment = .right
-        valueLabel.frame = NSRect(x: 150, y: 26, width: 72, height: 18)
-        slider = NSSlider(value: Double(saturation), minValue: 1.0, maxValue: 1.8,
-                          target: self, action: #selector(sliderMoved))
-        slider.isContinuous = true
-        slider.frame = NSRect(x: 18, y: 4, width: 206, height: 20)
-        container.addSubview(title)
-        container.addSubview(valueLabel)
-        container.addSubview(slider)
-        let sliderItem = NSMenuItem()
-        sliderItem.view = container
-        menu.addItem(sliderItem)
+        for screen in NSScreen.screens {
+            let id = screen.vividID
+            let s = store.settings(for: id)
+            menu.addItem(.separator())
+            menu.addItem(.sectionHeader(title: screen.localizedName))
 
-        let presets = NSMenuItem(title: "Préréglages", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        for (name, v) in [("Léger (115 %)", 1.15), ("Vif (135 %)", 1.35), ("Très vif (150 %)", 1.5)] {
-            let it = NSMenuItem(title: name, action: #selector(preset(_:)), keyEquivalent: "")
-            it.target = self
-            it.representedObject = v
-            sub.addItem(it)
+            menu.addItem(viewItem(height: 24) { v in
+                let cb = NSButton(checkboxWithTitle: "Activé sur cet écran", target: self,
+                                  action: #selector(toggleScreen(_:)))
+                cb.identifier = NSUserInterfaceItemIdentifier(id)
+                cb.frame = NSRect(x: 18, y: 3, width: menuWidth - 36, height: 18)
+                v.addSubview(cb)
+                screenChecks[id] = cb
+            })
+
+            menu.addItem(viewItem(height: 48) { v in
+                let title = label("Saturation")
+                title.frame = NSRect(x: 20, y: 26, width: 140, height: 18)
+                let value = label("", size: 12)
+                value.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+                value.textColor = .secondaryLabelColor
+                value.alignment = .right
+                value.frame = NSRect(x: menuWidth - 92, y: 26, width: 72, height: 18)
+                let slider = NSSlider(value: Double(s.saturation), minValue: 1.0, maxValue: 1.8,
+                                      target: self, action: #selector(sliderMoved(_:)))
+                slider.isContinuous = true
+                slider.identifier = NSUserInterfaceItemIdentifier(id)
+                slider.frame = NSRect(x: 18, y: 4, width: menuWidth - 36, height: 20)
+                v.addSubview(title)
+                v.addSubview(value)
+                v.addSubview(slider)
+                valueLabels[id] = value
+                sliders[id] = slider
+            })
+
+            menu.addItem(viewItem(height: 30) { v in
+                let seg = NSSegmentedControl(labels: presetValues.map { "\(Int(($0 * 100).rounded())) %" },
+                                             trackingMode: .momentary, target: self,
+                                             action: #selector(preset(_:)))
+                seg.controlSize = .small
+                seg.segmentDistribution = .fillEqually
+                seg.identifier = NSUserInterfaceItemIdentifier(id)
+                seg.frame = NSRect(x: 18, y: 5, width: menuWidth - 36, height: 20)
+                v.addSubview(seg)
+            })
         }
-        presets.submenu = sub
-        menu.addItem(presets)
-        menu.addItem(.separator())
 
-        loginItem = NSMenuItem(title: "Ouvrir à la connexion", action: #selector(toggleLogin), keyEquivalent: "")
-        loginItem.target = self
-        menu.addItem(loginItem)
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quitter Vivid", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(quit)
+        menu.addItem(viewItem(height: 24) { v in
+            let cb = NSButton(checkboxWithTitle: "Ouvrir à la connexion", target: self,
+                              action: #selector(toggleLogin(_:)))
+            cb.frame = NSRect(x: 18, y: 3, width: menuWidth - 36, height: 18)
+            v.addSubview(cb)
+            loginCheck = cb
+        })
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quitter Vivid", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         statusItem.menu = menu
-        refresh()
     }
 
-    @objc func rebuildWindows() {
-        windows.forEach { $0.orderOut(nil) }
-        windows = NSScreen.screens.map { OverlayWindow(screen: $0) }
-        refresh()
-        windows.forEach { $0.orderFrontRegardless(); PrivateSpace.add($0) }
-    }
+    // MARK: Application des réglages
 
     func refresh() {
-        let s = saturation
+        let master = store.masterEnabled
         // Les fenêtres restent toujours affichées : les retirer/remettre pendant
         // que le menu est ouvert casse le suivi du curseur. On change seulement le filtre.
-        for w in windows { w.apply(enabled ? s : 1.0) }
-        toggleItem?.state = enabled ? .on : .off
-        valueLabel?.stringValue = "\(Int((s * 100).rounded())) %"
-        loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        if let b = statusItem?.button {
-            b.image = NSImage(systemSymbolName: enabled ? "drop.fill" : "drop",
-                              accessibilityDescription: "Vivid")
+        for (id, w) in windows {
+            let s = store.settings(for: id)
+            w.apply(master && s.enabled ? s.saturation : 1.0)
+            screenChecks[id]?.state = s.enabled ? .on : .off
+            sliders[id]?.isEnabled = s.enabled
+            valueLabels[id]?.stringValue = "\(Int((s.saturation * 100).rounded())) %"
         }
+        masterSwitch?.state = master ? .on : .off
+        loginCheck?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        statusItem?.button?.image = NSImage(systemSymbolName: master ? "drop.fill" : "drop",
+                                            accessibilityDescription: "Vivid")
     }
 
-    @objc func toggle() { enabled.toggle() }
-
-    @objc func sliderMoved() {
-        let v = Float((slider.doubleValue * 100).rounded() / 100)
-        if v != saturation { saturation = v }
+    func update(_ id: String, _ change: (inout ScreenSettings) -> Void) {
+        var s = store.settings(for: id)
+        change(&s)
+        store.set(s, for: id)
+        refresh()
     }
 
-    @objc func preset(_ sender: NSMenuItem) {
-        guard let v = sender.representedObject as? Double else { return }
-        slider.doubleValue = v
-        saturation = Float(v)
-        if !enabled { enabled = true }
+    @objc func toggleMaster(_ sender: NSSwitch) {
+        store.masterEnabled = sender.state == .on
+        refresh()
     }
 
-    @objc func toggleLogin() {
+    @objc func toggleScreen(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        update(id) { $0.enabled = sender.state == .on }
+    }
+
+    @objc func sliderMoved(_ sender: NSSlider) {
+        guard let id = sender.identifier?.rawValue else { return }
+        let v = Float((sender.doubleValue * 100).rounded() / 100)
+        guard v != store.settings(for: id).saturation else { return }
+        update(id) { $0.saturation = v }
+    }
+
+    @objc func preset(_ sender: NSSegmentedControl) {
+        guard let id = sender.identifier?.rawValue,
+              presetValues.indices.contains(sender.selectedSegment) else { return }
+        let v = presetValues[sender.selectedSegment]
+        sliders[id]?.doubleValue = v
+        update(id) { $0.saturation = Float(v); $0.enabled = true }
+    }
+
+    @objc func toggleLogin(_ sender: NSButton) {
         do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
+            if sender.state == .on {
                 try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
             }
         } catch {
             NSLog("Vivid login item: \(error)")
