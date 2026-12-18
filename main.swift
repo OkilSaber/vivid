@@ -168,6 +168,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var screenChecks: [String: NSButton] = [:]
     var masterSwitch: NSSwitch!
     var loginCheck: NSButton!
+    let updater = Updater()
+    var updateLabel: NSTextField?
+    var updateButton: NSButton?
 
     let menuWidth: CGFloat = 270
     let presetValues: [Double] = [1.0, 1.15, 1.35, 1.5]
@@ -180,6 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screensChanged),
             name: NSWorkspace.didWakeNotification, object: nil)
         // Surveille l'outil de capture d'écran de macOS (voir captureToolRunning).
+        updater.onChange = { [weak self] in self?.refreshUpdateUI() }
+        updater.start()
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             self?.checkScreenCapture()
         }
@@ -357,10 +362,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             v.addSubview(cb)
             loginCheck = cb
         })
+
+        menu.addItem(.separator())
+        menu.addItem(.sectionHeader(title: "Mises à jour · version \(Updater.currentVersion)"))
+        menu.addItem(viewItem(height: 24) { v in
+            let cb = NSButton(checkboxWithTitle: "Installer automatiquement", target: self,
+                              action: #selector(toggleAutoUpdate(_:)))
+            cb.frame = NSRect(x: 18, y: 3, width: menuWidth - 36, height: 18)
+            cb.state = updater.autoInstall ? .on : .off
+            v.addSubview(cb)
+        })
+        menu.addItem(viewItem(height: 30) { v in
+            let l = label("", size: 12)
+            l.textColor = .secondaryLabelColor
+            l.lineBreakMode = .byTruncatingTail
+            l.frame = NSRect(x: 20, y: 7, width: menuWidth - 140, height: 16)
+            let b = NSButton(title: "Rechercher", target: self, action: #selector(updateButton(_:)))
+            b.controlSize = .small
+            b.bezelStyle = .rounded
+            b.frame = NSRect(x: menuWidth - 118, y: 3, width: 100, height: 24)
+            v.addSubview(l)
+            v.addSubview(b)
+            updateLabel = l
+            updateButton = b
+        })
+
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quitter Vivid", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         statusItem.menu = menu
+        refreshUpdateUI()
+    }
+
+    // MARK: Mises à jour
+
+    func refreshUpdateUI() {
+        let (text, button, enabled): (String, String, Bool) = {
+            switch updater.state {
+            case .idle: return ("", "Rechercher", true)
+            case .checking: return ("Recherche…", "Rechercher", false)
+            case .upToDate: return ("Vivid est à jour", "Rechercher", true)
+            case .available(let v): return ("Version \(v) disponible", "Installer", true)
+            case .installing(let v): return ("Installation de la \(v)…", "Installer", false)
+            case .failed(let msg): return (msg, "Réessayer", true)
+            }
+        }()
+        updateLabel?.stringValue = text
+        updateLabel?.toolTip = text
+        updateButton?.title = button
+        updateButton?.isEnabled = enabled
+    }
+
+    @objc func toggleAutoUpdate(_ sender: NSButton) {
+        updater.autoInstall = sender.state == .on
+        if updater.autoInstall, case .available = updater.state { updater.install() }
+    }
+
+    @objc func updateButton(_ sender: NSButton) {
+        if case .available = updater.state { updater.install() } else { updater.check() }
     }
 
     // MARK: Application des réglages
