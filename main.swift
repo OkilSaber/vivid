@@ -179,6 +179,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screensChanged),
             name: NSWorkspace.didWakeNotification, object: nil)
+        // Surveille l'outil de capture d'écran de macOS (voir captureToolRunning).
+        Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            self?.checkScreenCapture()
+        }
+    }
+
+    // MARK: Capture d'écran
+    // Le filtre est une fenêtre plein écran au-dessus des autres et exclue des captures.
+    // En mode « capturer une fenêtre » (⇧⌘4 puis Espace), macOS choisirait cette fenêtre
+    // et échouerait. On retire donc le filtre tant que l'écran de sélection de la capture
+    // est affiché. L'outil reste ouvert quelques secondes de plus pour la vignette :
+    // on ne l'attend pas, sinon le filtre mettrait du temps à revenir.
+
+    var captureActive = false
+
+    static let captureProcesses: Set<String> = ["screencapture", "screencaptureui"]
+
+    func captureToolPIDs() -> Set<Int> {
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return [] }
+        var pids = [pid_t](repeating: 0, count: Int(count) + 32)
+        let n = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        var name = [CChar](repeating: 0, count: 256)
+        var found: Set<Int> = []
+        for pid in pids.prefix(Int(max(n, 0))) where pid > 0 {
+            if proc_name(pid, &name, UInt32(name.count)) > 0,
+               Self.captureProcesses.contains(String(cString: name)) {
+                found.insert(Int(pid))
+            }
+        }
+        return found
+    }
+
+    /// Vrai si l'outil de capture affiche son écran de sélection : une fenêtre qui couvre
+    /// (presque) tout un écran, placée au-dessus du filtre (niveau ~1498).
+    /// La fenêtre de la vignette, plein écran elle aussi mais au niveau de la barre des
+    /// menus (24), reste ~5 s après la capture : on l'ignore.
+    func captureSelectionShown() -> Bool {
+        let pids = captureToolPIDs()
+        guard !pids.isEmpty,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                    kCGNullWindowID) as? [[String: Any]] else { return false }
+        let screens = NSScreen.screens.map { $0.frame.size }
+        for w in list {
+            guard let pid = w[kCGWindowOwnerPID as String] as? Int, pids.contains(pid),
+                  let layer = w[kCGWindowLayer as String] as? Int,
+                  layer > NSWindow.Level.popUpMenu.rawValue,
+                  let b = w[kCGWindowBounds as String] as? [String: Any],
+                  let bw = (b["Width"] as? NSNumber)?.doubleValue,
+                  let bh = (b["Height"] as? NSNumber)?.doubleValue else { continue }
+            if screens.contains(where: { bw >= $0.width * 0.9 && bh >= $0.height * 0.9 }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    func checkScreenCapture() {
+        let running = captureSelectionShown()
+        guard running != captureActive else { return }
+        captureActive = running
+        if running {
+            windows.values.forEach { $0.orderOut(nil) }
+        } else {
+            showWindows()
+        }
+    }
+
+    func showWindows() {
+        guard !captureActive else { return }
+        windows.values.forEach { $0.orderFrontRegardless(); PrivateSpace.add($0) }
     }
 
     @objc func screensChanged() {
@@ -189,7 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         buildMenu()
         refresh()
-        windows.values.forEach { $0.orderFrontRegardless(); PrivateSpace.add($0) }
+        showWindows()
     }
 
     // MARK: Menu

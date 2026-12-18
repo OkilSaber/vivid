@@ -46,7 +46,7 @@ Elle est aussi rangée dans un bureau (space) privé, créé avec les API SkyLig
 
 - Vivid repose sur des API privées de Core Animation (`CABackdropLayer`, `CAFilter`) et de SkyLight. Une mise à jour de macOS peut casser l'app.
 - Les menus déroulants ne sont pas saturés.
-- Les captures d'écran ne montrent pas l'effet.
+- Les captures d'écran ne montrent pas l'effet. Pendant que l'outil de capture de macOS est ouvert (⇧⌘3, ⇧⌘4, ⇧⌘5), Vivid retire son filtre : sans ça, la capture d'une fenêtre (⇧⌘4 puis Espace) sélectionnerait le filtre et échouerait.
 - L'app est signée ad hoc (signature locale) et n'est pas notarisée. Elle est faite pour être compilée sur ta propre machine.
 
 ## Désinstallation
