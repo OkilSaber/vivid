@@ -11,6 +11,7 @@ for arch in arm64 x86_64; do
 done
 lipo -create build/obj/Vivid-arm64 build/obj/Vivid-x86_64 -output "$APP/Contents/MacOS/Vivid"
 rm -rf build/obj
+cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -19,6 +20,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>local.vivid.menubar</string>
   <key>CFBundleName</key><string>Vivid</string>
   <key>CFBundleDisplayName</key><string>Vivid</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleExecutable</key><string>Vivid</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
